@@ -73,21 +73,35 @@ export function getAssets(projectId, version) {
 }
 
 export async function getProjectHtml(projectId, version) {
+    // 1. Try dedicated HTML endpoint
     try {
         const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`, {
             headers: { 'Content-Type': 'application/json' }
         });
         
-        if (!response.ok) {
-            console.warn(`[API] HTML fetch failed (${response.status}). Proceeding with assets only.`);
-            return null;
-        }
-        
-        return response.text();
+        if (response.ok) return await response.text();
+        console.warn(`[API] HTML fetch failed (${response.status}). Attempting fallback via Revision Data.`);
     } catch (e) {
         console.warn("[API] HTML fetch error:", e);
-        return null;
     }
+
+    // 2. Fallback: Fetch Revision Data (often contains 'html' or 'content' field)
+    try {
+        const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}`);
+        if (response.ok) {
+            const data = await response.json();
+            const rev = data.revision || data; // Handle nested or flat return
+            
+            // Check common fields where HTML content might be stored
+            if (rev.html) return rev.html;
+            if (rev.content && typeof rev.content === 'string') return rev.content;
+            if (rev.content && rev.content.html) return rev.content.html;
+        }
+    } catch (e) {
+        console.warn("[API] Revision metadata fetch error:", e);
+    }
+
+    return null;
 }
 
 export function parseProjectIdentifier(input) {
@@ -173,8 +187,12 @@ export async function processAssets(assetList) {
 
         // Check for content first
         if (typeof asset.content === 'string') {
-            files[path] = encoder.encode(asset.content);
-            return;
+            // FIX: If content is empty string, check if we have a URL to fetch (common for binary proxies)
+            // Only return string content if it has data OR if there's no backup URL.
+            if (asset.content.length > 0 || !asset.url) {
+                files[path] = encoder.encode(asset.content);
+                return;
+            }
         }
 
         if (asset.content && typeof asset.content === 'object') {

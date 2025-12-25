@@ -235,13 +235,39 @@ btnDownload.addEventListener('click', async () => {
             if (htmlContent) {
                 finalAssets['index.html'] = new TextEncoder().encode(htmlContent);
             } else if (!finalAssets['index.html']) {
-                // If HTML API failed and no index.html in assets, try to find any HTML file
+                // If HTML API failed and no index.html in assets, try to synthesize or find fallback
+                
+                // 1. Try finding any HTML file
                 const anyHtml = Object.keys(finalAssets).find(k => k.endsWith('.html'));
                 if (anyHtml) {
                     console.warn(`Missing index.html, defaulting to ${anyHtml}`);
                     finalAssets['index.html'] = finalAssets[anyHtml];
-                } else {
-                    throw new Error("Failed to retrieve project HTML (API 403/404 and no index.html in assets). Project might be private.");
+                } 
+                // 2. Synthesize index.html from script/css if they exist (headless project)
+                else {
+                    const jsFile = Object.keys(finalAssets).find(k => k.endsWith('.js') && !k.includes('polyfill'));
+                    const cssFile = Object.keys(finalAssets).find(k => k.endsWith('.css'));
+                    
+                    if (jsFile || cssFile) {
+                         console.warn("Generating synthetic index.html from assets");
+                         const synthHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${currentProjectMeta.project.title || 'Game'}</title>
+    ${cssFile ? `<link rel="stylesheet" href="./${cssFile}">` : ''}
+    <style>body { margin: 0; background: #000; color: #fff; }</style>
+</head>
+<body>
+    <div id="app"></div>
+    ${jsFile ? `<script type="module" src="./${jsFile}"></script>` : ''}
+</body>
+</html>`;
+                        finalAssets['index.html'] = new TextEncoder().encode(synthHtml);
+                    } else {
+                        throw new Error("Failed to retrieve project HTML. API refused access and no assets found to reconstruct app.");
+                    }
                 }
             }
         }
