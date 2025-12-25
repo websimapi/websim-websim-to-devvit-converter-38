@@ -107,7 +107,7 @@ export function processHTML(htmlContent, filename, analyzer) {
         // Force module
         let newAttrs = attrs;
         if (attrs.includes('type="text/babel"')) newAttrs = newAttrs.replace('type="text/babel"', 'type="module"');
-        else if (!newAttrs.includes('type="module"')) newAttrs += ' type="module"';
+        else if (!newAttrs.includes('type="module"') && !newAttrs.includes('type="importmap"')) newAttrs += ' type="module"';
 
         return `<script src="./${newScriptName}" ${newAttrs}></script>`;
     });

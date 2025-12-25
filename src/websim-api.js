@@ -78,8 +78,19 @@ export function getAssets(projectId, version) {
     return makeRequest(`/projects/${projectId}/revisions/${version}/assets`);
 }
 
-export function getAssetContent(projectId, version, path) {
-    return fetchRaw(`/projects/${projectId}/revisions/${version}/assets/${encodeURIComponent(path)}/content`);
+export async function getAssetContent(projectId, version, path) {
+    const ab = await fetchRaw(`/projects/${projectId}/revisions/${version}/assets/${encodeURIComponent(path)}/content`);
+    try {
+        const text = new TextDecoder().decode(ab);
+        if (text.trim().startsWith('{')) {
+            const json = JSON.parse(text);
+            const content = json.content || json.data;
+            if (content && typeof content === 'string') {
+                return new TextEncoder().encode(content).buffer;
+            }
+        }
+    } catch(e) {}
+    return ab;
 }
 
 export async function getProjectHtml(projectId, version) {
@@ -88,7 +99,17 @@ export async function getProjectHtml(projectId, version) {
         // Remove Content-Type header to avoid 403 on some endpoints
         const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`);
         
-        if (response.ok) return await response.text();
+        if (response.ok) {
+            const text = await response.text();
+            if (text.trim().startsWith('{')) {
+                try {
+                    const json = JSON.parse(text);
+                    if (json.content) return json.content;
+                    if (json.html) return json.html;
+                } catch(e) {}
+            }
+            return text;
+        }
         console.warn(`[API] HTML fetch failed (${response.status}). Attempting fallback via Revision Data.`);
     } catch (e) {
         console.warn("[API] HTML fetch error:", e);
