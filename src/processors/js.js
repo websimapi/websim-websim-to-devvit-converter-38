@@ -164,7 +164,7 @@ export function processJS(jsContent, filename = 'script.js', analyzer) {
                 const tagContent = closeIndex > -1 ? vicinity.slice(0, closeIndex) : vicinity;
                 
                 if (!tagContent.includes('acknowledgeRemotionLicense')) {
-                    // Insert prop right after <Player
+                    // Insert prop right after <Player, ensuring space
                     magic.appendLeft(match.index + 7, ' acknowledgeRemotionLicense={true}');
                     hasChanges = true;
                 }

@@ -107,7 +107,7 @@ export default defineConfig({
   assetsInclude: ['**/*.mp3', '**/*.wav', '**/*.ogg', '**/*.glb', '**/*.gltf', '**/*.png', '**/*.jpg', '**/*.jpeg', '**/*.gif'],
   esbuild: {
     loader: 'jsx',
-    include: /.*\.js$/,
+    include: /.*\.(js|jsx|ts|tsx)$/,
     exclude: [],
   },
   build: {

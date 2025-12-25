@@ -132,7 +132,14 @@ export async function getProjectHtml(projectId, version) {
                     const json = JSON.parse(text);
                     if (json.content) return json.content;
                     if (json.html) return json.html;
-                } catch(e) {}
+                } catch(e) {
+                    console.warn("[API] Failed to parse JSON response for HTML:", e);
+                    // If it looks like JSON but failed to parse, it's likely corrupt metadata, NOT valid HTML.
+                    // Return null to trigger fallback reconstruction rather than returning raw JSON string.
+                    return null;
+                }
+                // If it parses as JSON but lacks content/html keys, it's not the HTML we want.
+                return null; 
             }
             return text;
         }
