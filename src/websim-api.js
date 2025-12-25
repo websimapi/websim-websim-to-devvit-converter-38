@@ -73,18 +73,21 @@ export function getAssets(projectId, version) {
 }
 
 export async function getProjectHtml(projectId, version) {
-    const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`, {
-        headers: {
-            'Content-Type': 'application/json'
+    try {
+        const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`, {
+            headers: { 'Content-Type': 'application/json' }
+        });
+        
+        if (!response.ok) {
+            console.warn(`[API] HTML fetch failed (${response.status}). Proceeding with assets only.`);
+            return null;
         }
-    });
-    
-    if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`API Error ${response.status}: ${errorText}`);
+        
+        return response.text();
+    } catch (e) {
+        console.warn("[API] HTML fetch error:", e);
+        return null;
     }
-    
-    return response.text();
 }
 
 export function parseProjectIdentifier(input) {

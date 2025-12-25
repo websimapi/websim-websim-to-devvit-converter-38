@@ -230,6 +230,15 @@ btnDownload.addEventListener('click', async () => {
             // Inject the fetched HTML as index.html
             if (htmlContent) {
                 finalAssets['index.html'] = new TextEncoder().encode(htmlContent);
+            } else if (!finalAssets['index.html']) {
+                // If HTML API failed and no index.html in assets, try to find any HTML file
+                const anyHtml = Object.keys(finalAssets).find(k => k.endsWith('.html'));
+                if (anyHtml) {
+                    console.warn(`Missing index.html, defaulting to ${anyHtml}`);
+                    finalAssets['index.html'] = finalAssets[anyHtml];
+                } else {
+                    throw new Error("Failed to retrieve project HTML (API 403/404 and no index.html in assets). Project might be private.");
+                }
             }
         }
 
