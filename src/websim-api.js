@@ -94,29 +94,10 @@ export async function getAssetContent(projectId, version, path) {
 }
 
 export async function getProjectHtml(projectId, version) {
-    // 1. Try dedicated HTML endpoint
+    // 1. Priority: Fetch Revision Data (Metadata + potential content)
+    // This is more reliable as the dedicated /html endpoint often returns 403
     try {
-        // Remove Content-Type header to avoid 403 on some endpoints
-        const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`);
-        
-        if (response.ok) {
-            const text = await response.text();
-            if (text.trim().startsWith('{')) {
-                try {
-                    const json = JSON.parse(text);
-                    if (json.content) return json.content;
-                    if (json.html) return json.html;
-                } catch(e) {}
-            }
-            return text;
-        }
-        console.warn(`[API] HTML fetch failed (${response.status}). Attempting fallback via Revision Data.`);
-    } catch (e) {
-        console.warn("[API] HTML fetch error:", e);
-    }
-
-    // 2. Fallback: Fetch Revision Data (often contains 'html' or 'content' field)
-    try {
+        console.log(`[API] Fetching revision metadata for HTML...`);
         const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}`);
         if (response.ok) {
             const data = await response.json();
@@ -136,6 +117,28 @@ export async function getProjectHtml(projectId, version) {
         }
     } catch (e) {
         console.warn("[API] Revision metadata fetch error:", e);
+    }
+
+    // 2. Fallback: Dedicated HTML Endpoint
+    try {
+        console.log(`[API] Attempting fallback to direct HTML endpoint...`);
+        // Remove Content-Type header to avoid 403 on some endpoints
+        const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`);
+        
+        if (response.ok) {
+            const text = await response.text();
+            if (text.trim().startsWith('{')) {
+                try {
+                    const json = JSON.parse(text);
+                    if (json.content) return json.content;
+                    if (json.html) return json.html;
+                } catch(e) {}
+            }
+            return text;
+        }
+        console.warn(`[API] Direct HTML fetch failed (${response.status}).`);
+    } catch (e) {
+        console.warn("[API] HTML fetch error:", e);
     }
 
     return null;
@@ -240,7 +243,7 @@ export async function processAssets(assetList, projectId, version) {
         let fetchedContent = null;
         
         // Is it likely a text/code file?
-        const isText = /\.(html|js|css|json|txt|md|xml|svg|csv)$/i.test(path);
+        const isText = /\.(html|js|mjs|jsx|ts|tsx|css|json|txt|md|xml|svg|csv)$/i.test(path);
 
         if (isText && projectId && version) {
              try {
@@ -290,6 +293,12 @@ export async function processAssets(assetList, projectId, version) {
                 return;
             } catch (e) {
                 console.warn(`[Asset Warning] Failed to load ${path} (from ${asset.url}):`, e.message);
+                
+                // Fallback: If a code file fails to load, create an empty placeholder to prevent Build/Rollup errors.
+                if (isText) {
+                    console.warn(`[Asset] Creating empty placeholder for missing code file: ${path}`);
+                    files[path] = encoder.encode(`// Missing file: ${path}\n// Failed to download from WebSim.`);
+                }
             }
         }
 
