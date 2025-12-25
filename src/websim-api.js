@@ -75,9 +75,8 @@ export function getAssets(projectId, version) {
 export async function getProjectHtml(projectId, version) {
     // 1. Try dedicated HTML endpoint
     try {
-        const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`, {
-            headers: { 'Content-Type': 'application/json' }
-        });
+        // Remove Content-Type header to avoid 403 on some endpoints
+        const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`);
         
         if (response.ok) return await response.text();
         console.warn(`[API] HTML fetch failed (${response.status}). Attempting fallback via Revision Data.`);
@@ -96,6 +95,13 @@ export async function getProjectHtml(projectId, version) {
             if (rev.html) return rev.html;
             if (rev.content && typeof rev.content === 'string') return rev.content;
             if (rev.content && rev.content.html) return rev.content.html;
+            // Extra fallback fields for various API versions
+            if (rev.source) return rev.source;
+            if (rev.code) return rev.code;
+            if (rev.files && rev.files['index.html']) {
+                 const f = rev.files['index.html'];
+                 return typeof f === 'string' ? f : f.content;
+            }
         }
     } catch (e) {
         console.warn("[API] Revision metadata fetch error:", e);
@@ -246,7 +252,7 @@ export async function processAssets(assetList) {
 
                 files[path] = new Uint8Array(blob);
             } catch (e) {
-                console.warn(`[Asset Warning] Failed to load ${path}:`, e.message);
+                console.warn(`[Asset Warning] Failed to load ${path} (from ${asset.url}):`, e.message);
                 
                 // Provide fallback assets to prevent runtime crashes
                 if (/\.(mp3|wav|ogg)$/i.test(path)) {

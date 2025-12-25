@@ -266,7 +266,8 @@ btnDownload.addEventListener('click', async () => {
 </html>`;
                         finalAssets['index.html'] = new TextEncoder().encode(synthHtml);
                     } else {
-                        throw new Error("Failed to retrieve project HTML. API refused access and no assets found to reconstruct app.");
+                        console.error("Available Assets:", Object.keys(finalAssets));
+                        throw new Error("Failed to retrieve project HTML. API refused access and no 'index.html' or script files found to reconstruct app.");
                     }
                 }
             }
