@@ -143,6 +143,20 @@ const EMPTY_WAV = new Uint8Array([
   0x02, 0x00, 0x10, 0x00, 0x64, 0x61, 0x74, 0x61, 0x00, 0x00, 0x00, 0x00
 ]);
 
+// Helper: Process array in chunks to avoid rate limiting
+async function mapLimit(items, limit, fn) {
+    const results = [];
+    const chunks = [];
+    for (let i = 0; i < items.length; i += limit) {
+        chunks.push(items.slice(i, i + limit));
+    }
+    for (const chunk of chunks) {
+        const chunkResults = await Promise.all(chunk.map(fn));
+        results.push(...chunkResults);
+    }
+    return results;
+}
+
 export async function processAssets(assetList) {
     const files = {};
     const encoder = new TextEncoder();
@@ -151,24 +165,33 @@ export async function processAssets(assetList) {
         return files;
     }
 
-    const promises = assetList.map(async (asset) => {
+    const processItem = async (asset) => {
         if (!asset.path) return;
         
         const path = asset.path.replace(/^(\.|\/)+/, ''); // Clean path
         if (path.endsWith('/')) return; // Skip explicitly marked directories
 
-        // Skip items that have neither content nor URL (likely directories in API response)
-        if (asset.content === undefined && !asset.url) return;
-
+        // Check for content first
         if (typeof asset.content === 'string') {
             files[path] = encoder.encode(asset.content);
             return;
         }
+
+        if (asset.content && typeof asset.content === 'object') {
+            files[path] = encoder.encode(JSON.stringify(asset.content));
+            return;
+        }
         
-        if (!asset.content && asset.url) {
+        // Handle URL fetching
+        // Note: We prioritize content over URL if both exist, but if content is null/undefined, we check URL
+        if (asset.url) {
             try {
                 // Handle relative URLs by resolving against current origin
                 const fetchUrl = new URL(asset.url, window.location.origin).href;
+                
+                // Add delay jitter to prevent burst traffic
+                await new Promise(r => setTimeout(r, Math.random() * 50));
+
                 const res = await fetch(fetchUrl);
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
@@ -178,31 +201,26 @@ export async function processAssets(assetList) {
                 if (/\.(mp3|wav|ogg|glb|gltf|png|jpg|jpeg|gif)$/i.test(path)) {
                     // 1. Content-Type Check
                     const contentType = res.headers.get('content-type');
-                    // Some servers return text/plain for everything, so we trust signature more, 
-                    // but text/html is almost always wrong for these extensions.
                     if (contentType && (contentType.includes('text/html') || contentType.includes('application/json'))) {
                         throw new Error(`Received invalid content-type: ${contentType}`);
                     }
 
-                    // 2. Sniff content for text/json signatures
-                    const header = new Uint8Array(blob.slice(0, 100)); // Increased check size
-                    const textHeader = new TextDecoder().decode(header).trim().toLowerCase();
-                    
-                    // Check for common text file starts (case insensitive now)
-                    if (textHeader.startsWith('<!doctype') || 
-                        textHeader.startsWith('<html') || 
-                        textHeader.startsWith('{') || // JSON start
-                        textHeader.startsWith('error') ||
-                        textHeader.includes('accessdenied') ||
-                        textHeader.includes('nosuchkey') ||
-                        textHeader.includes('cannot get') ||
-                        textHeader.includes('<head>') ||
-                        textHeader.includes('<body>') ||
-                        textHeader.includes('404 not found')) {
-                            throw new Error(`Content sniffer detected text/error signature: "${textHeader.substring(0, 15)}..."`);
+                    // 2. Sniff content for text/json signatures (AccessDenied, 404, etc)
+                    if (blob.byteLength > 0) {
+                        const header = new Uint8Array(blob.slice(0, 100));
+                        const textHeader = new TextDecoder().decode(header).trim().toLowerCase();
+                        
+                        if (textHeader.startsWith('<!doctype') || 
+                            textHeader.startsWith('<html') || 
+                            textHeader.startsWith('{') || 
+                            textHeader.includes('accessdenied') ||
+                            textHeader.includes('nosuchkey') ||
+                            textHeader.includes('cannot get') ||
+                            textHeader.includes('404 not found')) {
+                                throw new Error(`Content sniffer detected text/error signature`);
+                        }
                     }
                     
-                    // 3. Size check (too small = suspicious for media, unless it's pixel art/tiny sound)
                     if (blob.byteLength < 5) {
                         throw new Error('Asset too small to be valid.');
                     }
@@ -212,31 +230,26 @@ export async function processAssets(assetList) {
             } catch (e) {
                 console.warn(`[Asset Warning] Failed to load ${path}:`, e.message);
                 
-                // Provide fallback assets to prevent runtime crashes (e.g. EncodingError on decodeAudioData)
+                // Provide fallback assets to prevent runtime crashes
                 if (/\.(mp3|wav|ogg)$/i.test(path)) {
-                    console.log(`   -> Using fallback silence for ${path}`);
                     files[path] = EMPTY_WAV;
                 } else if (/\.(png|jpg|jpeg|gif)$/i.test(path)) {
-                    console.log(`   -> Using fallback transparent pixel for ${path}`);
                     files[path] = EMPTY_PNG;
                 }
+                // For code/text files, we do NOT set an empty file if fetch failed, 
+                // so the generator might skip them or we can retry.
             }
             return;
         }
 
-        if (asset.content && typeof asset.content === 'object') {
-            files[path] = encoder.encode(JSON.stringify(asset.content));
-            return;
+        // If we got here, check if it's an empty file explicitly (content: "")
+        if (asset.content === '') {
+            files[path] = new Uint8Array(0);
         }
+    };
 
-        // If we got here, we have a weird asset type, skip or mark empty
-        // But to avoid validation errors, let's skip if it's truly empty/unknown
-        if (!asset.content && !asset.url) return;
-
-        files[path] = new Uint8Array(0);
-    });
-
-    await Promise.all(promises);
+    // Limit concurrency to 5 requests at a time
+    await mapLimit(assetList, 5, processItem);
     return files;
 }
 

@@ -216,10 +216,14 @@ btnDownload.addEventListener('click', async () => {
             const version = versionSelect.value;
             toggleLoading(true, 'Downloading assets from WebSim...');
             
-            const [assetResponse, htmlContent] = await Promise.all([
-                getAssets(currentProjectMeta.project.id, version),
-                getProjectHtml(currentProjectMeta.project.id, version)
-            ]);
+            // Fetch assets and HTML independently to prevent HTML 403 blocking assets
+            const assetPromise = getAssets(currentProjectMeta.project.id, version);
+            const htmlPromise = getProjectHtml(currentProjectMeta.project.id, version).catch(e => {
+                console.warn("HTML fetch failed, will attempt to find index.html in assets.", e);
+                return null;
+            });
+
+            const [assetResponse, htmlContent] = await Promise.all([assetPromise, htmlPromise]);
 
             toggleLoading(true, 'Processing files & generating zip...');
             
