@@ -229,7 +229,7 @@ btnDownload.addEventListener('click', async () => {
             
             // Support both array response and object wrapper
             const rawAssets = Array.isArray(assetResponse) ? assetResponse : (assetResponse.assets || []);
-            finalAssets = await processAssets(rawAssets);
+            finalAssets = await processAssets(rawAssets, currentProjectMeta.project.id, version);
 
             // Inject the fetched HTML as index.html
             if (htmlContent) {

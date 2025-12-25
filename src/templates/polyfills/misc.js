@@ -36,24 +36,32 @@ export const avatarInjector = `
         
         const applyUrl = (url) => {
              const currentSrc = imgEl.getAttribute('src') || imgEl.src;
-             // Update if URL differs OR if we are still sitting on a placeholder
-             if (currentSrc !== url || currentSrc.includes(PLACEHOLDER_PREFIX)) {
-                 // Hide during swap/load to prevent broken image icon
-                 imgEl.style.opacity = '0';
-                 
-                 const onFinish = () => {
-                     imgEl.style.transition = 'opacity 0.2s ease-in';
-                     imgEl.style.opacity = '1';
-                 };
-                 
-                 imgEl.addEventListener('load', onFinish, { once: true });
-                 imgEl.addEventListener('error', onFinish, { once: true });
-                 
-                 imgEl.src = url;
-             } else {
-                 // Ensure visible if checks pass
-                 imgEl.style.opacity = '1';
+             
+             // Define transition logic
+             const show = () => {
+                 imgEl.style.transition = 'opacity 0.2s ease-in';
+                 requestAnimationFrame(() => imgEl.style.opacity = '1');
+             };
+
+             // If already correct, just show
+             if (currentSrc === url) {
+                 show();
+                 return;
              }
+
+             // If swapping
+             // 1. Force opacity 0 if not already (handled by CSS for initial placeholders)
+             // imgEl.style.opacity = '0'; 
+
+             const onFinish = () => show();
+             
+             imgEl.addEventListener('load', onFinish, { once: true });
+             imgEl.addEventListener('error', onFinish, { once: true });
+             
+             imgEl.src = url;
+             
+             // If cached/immediate
+             if (imgEl.complete && imgEl.naturalWidth > 0) show();
         };
 
         // 1. Check Cache

@@ -112,12 +112,15 @@ export function processHTML(htmlContent, filename, analyzer) {
         return `<script src="./${newScriptName}" ${newAttrs}></script>`;
     });
 
-    // 3. Inject Polyfills
+    // 3. Inject Polyfills & Styles
+    // We add a style to hide images that are waiting for the avatar injector to prevent broken icon flash
+    const styles = `<style>img[src*="/_websim_avatar_/"] { opacity: 0; transition: opacity 0.2s; }</style>`;
     const polyfills = `<script type="module" src="./websim_polyfills.js"></script>`;
+    
     if (html.includes('<head>')) {
-        html = html.replace('<head>', '<head>' + polyfills);
+        html = html.replace('<head>', '<head>' + styles + polyfills);
     } else {
-        html = polyfills + '\n' + html;
+        html = styles + polyfills + '\n' + html;
     }
 
     // 4. Remove inline event handlers

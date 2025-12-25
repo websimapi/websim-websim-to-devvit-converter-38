@@ -20,6 +20,12 @@ async function makeRequest(endpoint, options = {}) {
     return response.json();
 }
 
+async function fetchRaw(endpoint) {
+    const response = await fetch(`${API_BASE}${endpoint}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.arrayBuffer();
+}
+
 export function getProjectById(projectId) {
     return makeRequest(`/projects/${projectId}`);
 }
@@ -70,6 +76,10 @@ export async function getAllProjectRevisions(projectId) {
 
 export function getAssets(projectId, version) {
     return makeRequest(`/projects/${projectId}/revisions/${version}/assets`);
+}
+
+export function getAssetContent(projectId, version, path) {
+    return fetchRaw(`/projects/${projectId}/revisions/${version}/assets/${encodeURIComponent(path)}/content`);
 }
 
 export async function getProjectHtml(projectId, version) {
@@ -177,7 +187,7 @@ async function mapLimit(items, limit, fn) {
     return results;
 }
 
-export async function processAssets(assetList) {
+export async function processAssets(assetList, projectId, version) {
     const files = {};
     const encoder = new TextEncoder();
 
@@ -191,29 +201,46 @@ export async function processAssets(assetList) {
         const path = asset.path.replace(/^(\.|\/)+/, ''); // Clean path
         if (path.endsWith('/')) return; // Skip explicitly marked directories
 
-        // Check for content first
-        if (typeof asset.content === 'string') {
-            // FIX: If content is empty string, check if we have a URL to fetch (common for binary proxies)
-            // Only return string content if it has data OR if there's no backup URL.
-            if (asset.content.length > 0 || !asset.url) {
-                files[path] = encoder.encode(asset.content);
-                return;
-            }
+        // 1. Try to get content from the list object directly (if populated)
+        if (typeof asset.content === 'string' && asset.content.length > 0) {
+            files[path] = encoder.encode(asset.content);
+            return;
         }
 
         if (asset.content && typeof asset.content === 'object') {
             files[path] = encoder.encode(JSON.stringify(asset.content));
             return;
         }
+
+        // 2. If content is empty, decide how to fetch it
+        // Text files: Try the API Content Endpoint first (more reliable than CDN for raw text sometimes)
+        // Binary files: Try the CDN URL (usually faster/better for media)
         
-        // Handle URL fetching
-        // Note: We prioritize content over URL if both exist, but if content is null/undefined, we check URL
+        let fetchedContent = null;
+        
+        // Is it likely a text/code file?
+        const isText = /\.(html|js|css|json|txt|md|xml|svg|csv)$/i.test(path);
+
+        if (isText && projectId && version) {
+             try {
+                 // Try fetching from the official content endpoint
+                 const ab = await getAssetContent(projectId, version, path);
+                 if (ab && ab.byteLength > 0) {
+                     files[path] = new Uint8Array(ab);
+                     return;
+                 }
+             } catch(e) {
+                 console.warn(`[Asset] API Content fetch failed for ${path}, falling back to URL`, e);
+             }
+        }
+        
+        // 3. Fallback / Standard: URL Fetching (CDN)
         if (asset.url) {
             try {
                 // Handle relative URLs by resolving against current origin
                 const fetchUrl = new URL(asset.url, window.location.origin).href;
                 
-                // Add delay jitter to prevent burst traffic
+                // Add delay jitter
                 await new Promise(r => setTimeout(r, Math.random() * 50));
 
                 const res = await fetch(fetchUrl);
@@ -221,58 +248,47 @@ export async function processAssets(assetList) {
 
                 const blob = await res.arrayBuffer();
                 
-                // Validate content to avoid saving HTML error pages as binary assets
+                // Validate content
                 if (/\.(mp3|wav|ogg|glb|gltf|png|jpg|jpeg|gif)$/i.test(path)) {
-                    // 1. Content-Type Check
+                    // Check types
                     const contentType = res.headers.get('content-type');
                     if (contentType && (contentType.includes('text/html') || contentType.includes('application/json'))) {
                         throw new Error(`Received invalid content-type: ${contentType}`);
                     }
-
-                    // 2. Sniff content for text/json signatures (AccessDenied, 404, etc)
+                    // Sniff
                     if (blob.byteLength > 0) {
                         const header = new Uint8Array(blob.slice(0, 100));
                         const textHeader = new TextDecoder().decode(header).trim().toLowerCase();
-                        
-                        if (textHeader.startsWith('<!doctype') || 
-                            textHeader.startsWith('<html') || 
-                            textHeader.startsWith('{') || 
-                            textHeader.includes('accessdenied') ||
-                            textHeader.includes('nosuchkey') ||
-                            textHeader.includes('cannot get') ||
-                            textHeader.includes('404 not found')) {
+                        if (textHeader.startsWith('<!doctype') || textHeader.startsWith('<html') || textHeader.includes('accessdenied')) {
                                 throw new Error(`Content sniffer detected text/error signature`);
                         }
-                    }
-                    
-                    if (blob.byteLength < 5) {
-                        throw new Error('Asset too small to be valid.');
                     }
                 }
 
                 files[path] = new Uint8Array(blob);
+                return;
             } catch (e) {
                 console.warn(`[Asset Warning] Failed to load ${path} (from ${asset.url}):`, e.message);
-                
-                // Provide fallback assets to prevent runtime crashes
-                if (/\.(mp3|wav|ogg)$/i.test(path)) {
-                    files[path] = EMPTY_WAV;
-                } else if (/\.(png|jpg|jpeg|gif)$/i.test(path)) {
-                    files[path] = EMPTY_PNG;
-                }
-                // For code/text files, we do NOT set an empty file if fetch failed, 
-                // so the generator might skip them or we can retry.
             }
-            return;
         }
 
-        // If we got here, check if it's an empty file explicitly (content: "")
-        if (asset.content === '') {
-            files[path] = new Uint8Array(0);
+        // 4. Default Fail-safes
+        if (/\.(mp3|wav|ogg)$/i.test(path)) {
+            files[path] = EMPTY_WAV;
+        } else if (/\.(png|jpg|jpeg|gif)$/i.test(path)) {
+            files[path] = EMPTY_PNG;
+        } else if (isText) {
+             // If we failed to get text content, do NOT create an empty file, 
+             // because an empty JS file might break imports. 
+             // Better to let it be missing so the bundler warns or we handle it elsewhere.
+             // BUT, if it's index.html, we might want to handle it.
+             if (path === 'index.html') {
+                 console.error("Critical: Failed to fetch index.html");
+             }
         }
     };
 
-    // Limit concurrency to 5 requests at a time
+    // Limit concurrency
     await mapLimit(assetList, 5, processItem);
     return files;
 }
